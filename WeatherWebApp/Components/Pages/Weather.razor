@@ -1,67 +1,109 @@
 ﻿@page "/weather"
 @attribute [StreamRendering]
+@rendermode InteractiveServer
+@using System.Text.Json
 
 <PageTitle>Weather</PageTitle>
 
 <h1>Weather</h1>
 
 <p>This component demonstrates showing data.</p>
-
+<p>Reference: <a href="https://wttr.in" target="_blank">wttr.in</a></p>
+<div>
+    <input @bind="city" @bind:event="oninput" placeholder="Enter the city name..."/>
+    <button @onclick="LoadForecast">Search</button>
+</div>
 @if (forecasts == null)
 {
-    <p>
-        <em>Loading...</em>
-    </p>
+    <p><em>Loading...</em></p>
+}
+else if (errorMessage != null)
+{
+    <p class="text-danger">@errorMessage</p>
 }
 else
 {
     <table class="table">
         <thead>
-        <tr>
-            <th>Date</th>
-            <th aria-label="Temperature in Celsius">Temp. (C)</th>
-            <th aria-label="Temperature in Fahrenheit">Temp. (F)</th>
-            <th>Summary</th>
-        </tr>
+            <tr>
+                <th>Date</th>
+                <th aria-label="Temperature in Celsius">Max (°C)</th>
+                <th aria-label="Temperature in Celsius">Min (°C)</th>
+                <th aria-label="Temperature in Celsius">Avg Temp (°C)</th>
+                <th aria-label="Temperature in Fahrenheit">Avg Temp (°F)</th>
+                <th>Summary</th>
+            </tr>
         </thead>
         <tbody>
-        @foreach (var forecast in forecasts)
-        {
-            <tr>
-                <td>@forecast.Date.ToShortDateString()</td>
-                <td>@forecast.TemperatureC</td>
-                <td>@forecast.TemperatureF</td>
-                <td>@forecast.Summary</td>
-            </tr>
-        }
+            @foreach (var forecast in forecasts)
+            {
+                <tr>
+                    <td>@forecast.Date.ToShortDateString()</td>
+                    <td>@forecast.MaxTempC</td>
+                    <td>@forecast.MinTempC</td>
+                    <td>@forecast.TemperatureC</td>
+                    <td>@forecast.TemperatureF</td>
+                    <td>@forecast.Summary</td>
+                </tr>
+            }
         </tbody>
     </table>
 }
 
 @code {
     private WeatherForecast[]? forecasts;
+    private readonly HttpClient http = new();
+    private string? errorMessage;
+    private string city = "Hanoi";
 
     protected override async Task OnInitializedAsync()
     {
-        // Simulate asynchronous loading to demonstrate streaming rendering
-        await Task.Delay(500);
+        await LoadForecast();
+    }
 
-        var startDate = DateOnly.FromDateTime(DateTime.Now);
-        var summaries = new[] { "Freezing", "Bracing", "Chilly", "Cool", "Mild", "Warm", "Balmy", "Hot", "Sweltering", "Scorching" };
-        forecasts = Enumerable.Range(1, 5).Select(index => new WeatherForecast
+    private async Task LoadForecast()
+    {
+        try
         {
-            Date = startDate.AddDays(index),
-            TemperatureC = Random.Shared.Next(-20, 55),
-            Summary = summaries[Random.Shared.Next(summaries.Length)]
-        }).ToArray();
+            errorMessage = null;
+            forecasts = null;
+            var json = await http.GetStringAsync($"https://wttr.in/{Uri.EscapeDataString(city)}?format=j1");
+
+            using var doc = JsonDocument.Parse(json);
+            var days = doc.RootElement.GetProperty("weather");
+
+            forecasts = days.EnumerateArray().Select(day =>
+            {
+                var maxC = int.Parse(day.GetProperty("maxtempC").GetString()!);
+                var minC = int.Parse(day.GetProperty("mintempC").GetString()!);
+                var date = DateOnly.Parse(day.GetProperty("date").GetString()!);
+                var desc = day.GetProperty("hourly")[0]
+                    .GetProperty("weatherDesc")[0]
+                    .GetProperty("value").GetString() ?? "N/A";
+
+                return new WeatherForecast
+                {
+                    Date     = date,
+                    MaxTempC = maxC,
+                    MinTempC = minC,
+                    Summary  = desc,
+                };
+            }).ToArray();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Cannot loading data: {ex.Message}";
+            forecasts = [];
+        }
     }
 
     private class WeatherForecast
     {
-        public DateOnly Date { get; set; }
-        public int TemperatureC { get; set; }
+        public DateOnly Date   { get; set; }
+        public int MaxTempC    { get; set; }
+        public int MinTempC    { get; set; }
         public string? Summary { get; set; }
+        public int TemperatureC => (MaxTempC + MinTempC) / 2;
         public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
     }
-
 }
